@@ -1,0 +1,537 @@
+"""
+AdventureLog Server settings
+
+Reference:
+- Django settings: https://docs.djangoproject.com/en/stable/ref/settings/
+"""
+
+# Build paths inside the project like this: os.path.join(BASE_DIR, ...)
+import os
+from dotenv import load_dotenv
+from os import getenv
+from pathlib import Path
+from urllib.parse import urlparse
+from publicsuffix2 import get_sld
+
+# ---------------------------------------------------------------------------
+# Environment & Paths
+# ---------------------------------------------------------------------------
+# Load environment variables from .env file early so getenv works everywhere.
+load_dotenv()
+
+BASE_DIR = os.path.dirname(os.path.dirname(__file__))
+
+# Quick-start development settings - unsuitable for production
+# See Django deployment checklist for production hardening.
+
+# ---------------------------------------------------------------------------
+# Core Security & Debug
+# ---------------------------------------------------------------------------
+# SECURITY WARNING: keep the secret key used in production secret!
+SECRET_KEY = getenv('SECRET_KEY')
+
+# SECURITY WARNING: don't run with debug turned on in production!
+DEBUG = getenv('DEBUG', 'true').lower() == 'true'
+
+# ---------------------------------------------------------------------------
+# Cloud Mode & Billing
+# ---------------------------------------------------------------------------
+CLOUD_MODE = getenv('CLOUD_MODE', 'false').lower() == 'true'
+CLOUD_TRIAL_DAYS = int(getenv('CLOUD_TRIAL_DAYS', '30'))
+STRIPE_SECRET_KEY = getenv('STRIPE_SECRET_KEY', '')
+STRIPE_WEBHOOK_SECRET = getenv('STRIPE_WEBHOOK_SECRET', '')
+STRIPE_PRICE_ID = getenv('STRIPE_PRICE_ID', '')
+STRIPE_PUBLISHABLE_KEY = getenv('STRIPE_PUBLISHABLE_KEY', '')
+
+# ALLOWED_HOSTS = [
+#     'localhost',
+#     '127.0.0.1',
+#     'server'
+# ]
+ALLOWED_HOSTS = ['*']  # In production, restrict to known hosts.
+
+# ---------------------------------------------------------------------------
+# Installed Apps
+# ---------------------------------------------------------------------------
+INSTALLED_APPS = (
+    "allauth_ui",
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+    'storages',
+    'django.contrib.sites',
+    'rest_framework',
+    'allauth',
+    'allauth.account',
+    'allauth.mfa',
+    'allauth.headless',
+    'allauth.socialaccount',
+    'allauth.socialaccount.providers.github',
+    'allauth.socialaccount.providers.openid_connect',
+    'allauth.usersessions',
+    'invitations',
+    'drf_yasg',
+    'djmoney',
+    'corsheaders',
+    'adventures',
+    'worldtravel',
+    'users',
+    'billing.apps.BillingConfig',
+    'cloud.apps.CloudConfig',
+    'integrations',
+    'django.contrib.gis',
+    # 'achievements', # Not done yet, will be added later in a future update
+    'widget_tweaks',
+    'slippers',
+    'django.contrib.humanize',
+
+)
+
+# ---------------------------------------------------------------------------
+# Middleware
+# ---------------------------------------------------------------------------
+MIDDLEWARE = (
+    'whitenoise.middleware.WhiteNoiseMiddleware',
+    'adventures.middleware.DisableCSRFForAPIKeyMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'adventures.middleware.OverrideHostMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'users.middleware.EfficientSessionMiddleware',
+    'cloud.middleware.CloudAccessMiddleware',
+    'django.contrib.messages.middleware.MessageMiddleware',
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'allauth.account.middleware.AccountMiddleware',
+)
+
+# ---------------------------------------------------------------------------
+# Caching
+# ---------------------------------------------------------------------------
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.memcached.PyMemcacheCache',
+        'LOCATION': '127.0.0.1:11211',
+        'TIMEOUT': 60 * 60 * 24,  # Optional: 1 day cache
+    }
+}
+
+# For backwards compatibility for Django 1.8
+MIDDLEWARE_CLASSES = MIDDLEWARE
+
+ROOT_URLCONF = 'main.urls'
+
+# WSGI_APPLICATION = 'demo.wsgi.application'
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+# Using legacy PG environment variables for compatibility with existing setups
+
+def env(*keys, default=None):
+    """Return the first non-empty environment variable from a list of keys."""
+    for key in keys:
+        value = os.getenv(key)
+        if value:
+            return value
+    return default
+
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.contrib.gis.db.backends.postgis',
+        'NAME': env('PGDATABASE', 'POSTGRES_DB'),
+        'USER': env('PGUSER', 'POSTGRES_USER'),
+        'PASSWORD': env('PGPASSWORD', 'POSTGRES_PASSWORD'),
+        'HOST': env('PGHOST', default='localhost'),
+        'PORT': int(env('PGPORT', default='5432')),
+        # Reuse DB connections across requests (seconds). 0 = close every request.
+        'CONN_MAX_AGE': int(getenv('PG_CONN_MAX_AGE', '300')),
+        'CONN_HEALTH_CHECKS': True,
+        'OPTIONS': {
+            'sslmode': 'prefer',  # Prefer SSL, but allow non-SSL connections
+        },
+    }
+}
+
+# runserver starts a new thread per request. Persistent connections are
+# thread-local, so CONN_MAX_AGE cannot reuse them and leaks until Postgres
+# hits max_connections. Close after each request in DEBUG unless overridden.
+if DEBUG and 'PG_CONN_MAX_AGE' not in os.environ:
+    DATABASES['default']['CONN_MAX_AGE'] = 0
+
+# Internationalization
+# https://docs.djangoproject.com/en/1.7/topics/i18n/
+
+# ---------------------------------------------------------------------------
+# Internationalization
+# ---------------------------------------------------------------------------
+LANGUAGE_CODE = 'en-us'
+TIME_ZONE = 'UTC'
+USE_I18N = True
+USE_L10N = True
+USE_TZ = True
+
+# ---------------------------------------------------------------------------
+# Site URL (optional convenience for reverse-proxy / single-domain setups)
+# ---------------------------------------------------------------------------
+SITE_URL = getenv('SITE_URL', '').strip().rstrip('/')
+
+
+def _env_explicit(name: str) -> bool:
+    return name in os.environ
+
+
+# ---------------------------------------------------------------------------
+# Frontend URL & Cookies
+# ---------------------------------------------------------------------------
+# Derive frontend URL from environment and configure cookie behavior.
+unParsedFrontenedUrl = getenv('FRONTEND_URL') or (SITE_URL if SITE_URL else 'http://localhost:3000')
+FRONTEND_URL = unParsedFrontenedUrl.translate(str.maketrans('', '', '\'"'))
+
+SESSION_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_NAME = 'sessionid'
+
+# Secure cookies if frontend is served over HTTPS
+SESSION_COOKIE_SECURE = FRONTEND_URL.startswith('https')
+CSRF_COOKIE_SECURE = FRONTEND_URL.startswith('https')
+
+# Dynamically determine cookie domain to support subdomains while avoiding IPs
+hostname = urlparse(FRONTEND_URL).hostname
+is_ip_address = hostname.replace('.', '').isdigit()
+is_single_label = '.' not in hostname  # single-label hostnames (e.g., "localhost")
+
+if is_ip_address or is_single_label:
+    SESSION_COOKIE_DOMAIN = None
+    CSRF_COOKIE_DOMAIN = None
+else:
+    cookie_domain = get_sld(hostname)
+    SESSION_COOKIE_DOMAIN = f".{cookie_domain}" if cookie_domain else hostname
+    CSRF_COOKIE_DOMAIN = SESSION_COOKIE_DOMAIN
+
+
+# ---------------------------------------------------------------------------
+# Static & Media Files
+# ---------------------------------------------------------------------------
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STATIC_URL = '/static/'
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'  # Must match NGINX root for media serving
+STATICFILES_DIRS = [BASE_DIR / 'static']
+
+MEDIA_STORAGE_LIMIT_BYTES = int(getenv('MEDIA_STORAGE_LIMIT_BYTES', '0') or 0)
+MEDIA_STORAGE_LIMIT_MB = int(getenv('MEDIA_STORAGE_LIMIT_MB', '0') or 0)
+if MEDIA_STORAGE_LIMIT_BYTES <= 0 and MEDIA_STORAGE_LIMIT_MB > 0:
+    MEDIA_STORAGE_LIMIT_BYTES = MEDIA_STORAGE_LIMIT_MB * 1024 * 1024
+
+MEDIA_STORAGE = getenv('MEDIA_STORAGE', 'local').lower()
+USE_S3_MEDIA = MEDIA_STORAGE == 's3'
+
+STORAGES = {
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    }
+}
+
+if USE_S3_MEDIA:
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
+    }
+    AWS_ACCESS_KEY_ID = getenv('AWS_ACCESS_KEY_ID')
+    AWS_SECRET_ACCESS_KEY = getenv('AWS_SECRET_ACCESS_KEY')
+    AWS_STORAGE_BUCKET_NAME = getenv('AWS_STORAGE_BUCKET_NAME')
+    AWS_S3_ENDPOINT_URL = getenv('AWS_S3_ENDPOINT_URL') or None
+    AWS_S3_REGION_NAME = getenv('AWS_S3_REGION_NAME') or None
+    AWS_S3_ADDRESSING_STYLE = getenv('AWS_S3_ADDRESSING_STYLE', 'path')
+    AWS_S3_SIGNATURE_VERSION = getenv('AWS_S3_SIGNATURE_VERSION', 's3v4')
+    AWS_S3_CUSTOM_DOMAIN = getenv('AWS_S3_CUSTOM_DOMAIN') or None
+    AWS_QUERYSTRING_AUTH = getenv('AWS_QUERYSTRING_AUTH', 'true').lower() == 'true'
+    AWS_QUERYSTRING_EXPIRE = int(getenv('AWS_QUERYSTRING_EXPIRE', '3600'))
+    AWS_S3_FILE_OVERWRITE = getenv('AWS_S3_FILE_OVERWRITE', 'true').lower() == 'true'
+    AWS_DEFAULT_ACL = None
+
+SILENCED_SYSTEM_CHECKS = ["slippers.E001"]
+
+# ---------------------------------------------------------------------------
+# Templates
+# ---------------------------------------------------------------------------
+TEMPLATES = [
+    {
+        'BACKEND': 'django.template.backends.django.DjangoTemplates',
+        'DIRS': [os.path.join(BASE_DIR, 'templates'), ],
+        'APP_DIRS': True,
+        'OPTIONS': {
+            'context_processors': [
+                'django.template.context_processors.debug',
+                'django.template.context_processors.request',
+                'django.contrib.auth.context_processors.auth',
+                'django.contrib.messages.context_processors.messages',
+            ],
+        },
+    },
+]
+
+ALLAUTH_UI_THEME = "dim"
+
+# ---------------------------------------------------------------------------
+# Authentication & Accounts
+# ---------------------------------------------------------------------------
+DISABLE_REGISTRATION = getenv('DISABLE_REGISTRATION', 'false').lower() == 'true'
+DISABLE_REGISTRATION_MESSAGE = getenv('DISABLE_REGISTRATION_MESSAGE', 'Registration is disabled. Please contact the administrator if you need an account.')
+TERMS_OF_SERVICE_URL = getenv('TERMS_OF_SERVICE_URL', '').strip()
+PRIVACY_POLICY_URL = getenv('PRIVACY_POLICY_URL', '').strip()
+
+SOCIALACCOUNT_ALLOW_SIGNUP = getenv('SOCIALACCOUNT_ALLOW_SIGNUP', 'false').lower() == 'true'
+
+AUTH_USER_MODEL = 'users.CustomUser'
+ACCOUNT_ADAPTER = 'users.adapters.CustomAccountAdapter'
+INVITATIONS_ADAPTER = ACCOUNT_ADAPTER
+INVITATIONS_ACCEPT_INVITE_AFTER_SIGNUP = True
+INVITATIONS_EMAIL_SUBJECT_PREFIX = 'AdventureLog: '
+SOCIALACCOUNT_ADAPTER = 'users.adapters.CustomSocialAccountAdapter'
+ACCOUNT_SIGNUP_FORM_CLASS = 'users.form_overrides.CustomSignupForm'
+
+# Avoid a django_session write on every request. EfficientSessionMiddleware
+# extends expiry at most once per SESSION_TOUCH_INTERVAL_SECONDS instead.
+SESSION_SAVE_EVERY_REQUEST = False
+SESSION_COOKIE_AGE = int(getenv('SESSION_COOKIE_AGE', str(60 * 60 * 24 * 14)))  # 2 weeks
+SESSION_TOUCH_INTERVAL_SECONDS = int(getenv('SESSION_TOUCH_INTERVAL_SECONDS', str(60 * 60 * 24)))
+
+# Track sessions at login (and once via EfficientSessionMiddleware). Do not enable
+# USERSESSIONS_TRACK_ACTIVITY — that writes on every request.
+USERSESSIONS_TRACK_ACTIVITY = False
+
+LOGIN_REDIRECT_URL = FRONTEND_URL  # Redirect to frontend after login
+
+SOCIALACCOUNT_LOGIN_ON_GET = True
+INVITATIONS_INVITE_FORM = 'users.form_overrides.UseAdminInviteForm'
+INVITATIONS_SIGNUP_REDIRECT_URL = f"{FRONTEND_URL}/signup"
+INVITATIONS_SIGNUP_REDIRECT = f"{FRONTEND_URL}/signup"
+INVITATIONS_CONFIRMATION_URL_NAME = 'accept-invite'
+
+HEADLESS_FRONTEND_URLS = {
+    "account_confirm_email": f"{FRONTEND_URL}/user/verify-email/{{key}}",
+    "account_reset_password": f"{FRONTEND_URL}/user/reset-password",
+    "account_reset_password_from_key": f"{FRONTEND_URL}/user/reset-password/{{key}}",
+    "account_signup": f"{FRONTEND_URL}/signup",
+    # Fallback if handshake with provider fails and `next` URL is lost.
+    "socialaccount_login_error": f"{FRONTEND_URL}/account/provider/callback",
+}
+
+AUTHENTICATION_BACKENDS = [
+    'users.backends.NoPasswordAuthBackend',
+    # 'allauth.account.auth_backends.AuthenticationBackend',
+    # 'django.contrib.auth.backends.ModelBackend',
+]
+
+EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+SITE_ID = 1
+ACCOUNT_EMAIL_REQUIRED = True
+ACCOUNT_UNIQUE_EMAIL = True
+ACCOUNT_AUTHENTICATION_METHOD = 'username_email'
+# none: never verify | optional: send link, allow login | mandatory: block login until verified
+_ACCOUNT_EMAIL_VERIFICATION = getenv('ACCOUNT_EMAIL_VERIFICATION', 'none').strip().lower()
+ACCOUNT_EMAIL_VERIFICATION = (
+    _ACCOUNT_EMAIL_VERIFICATION
+    if _ACCOUNT_EMAIL_VERIFICATION in ('none', 'optional', 'mandatory')
+    else 'none'
+)
+
+SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
+SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = (
+    getenv('SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT', 'false').lower() == 'true'
+)
+SOCIALACCOUNT_AUTO_SIGNUP = True  # Allow auto-signup post adapter checks
+
+# Enable or disable app-level rate limiting/throttling globally.
+# Defaults to disabled for local/dev convenience.
+ENABLE_RATE_LIMITS = getenv('ENABLE_RATE_LIMITS', 'false').lower() == 'true'
+
+# Centralized API rate limit defaults (override via env vars as needed).
+RATE_LIMIT_RATES = {
+    'user': getenv('RATE_LIMIT_USER', '10000/hour'),
+    'image_proxy': getenv('RATE_LIMIT_IMAGE_PROXY', '60/minute'),
+    'image_import': getenv('RATE_LIMIT_IMAGE_IMPORT', '12/minute'),
+    'external_geocode': getenv('RATE_LIMIT_EXTERNAL_GEOCODE', '120/minute'),
+    'external_recommendations': getenv('RATE_LIMIT_EXTERNAL_RECOMMENDATIONS', '30/minute'),
+    'external_wikipedia': getenv('RATE_LIMIT_EXTERNAL_WIKIPEDIA', '60/minute'),
+    'external_sunrise_sunset': getenv('RATE_LIMIT_EXTERNAL_SUNRISE_SUNSET', '30/minute'),
+    # Always applied on Endurain connect/MFA (see EndurainAuthThrottle).
+    'endurain_auth': getenv('RATE_LIMIT_ENDURAIN_AUTH', '10/minute'),
+}
+
+SUNRISE_SUNSET_CACHE_TIMEOUT = int(getenv('SUNRISE_SUNSET_CACHE_TIMEOUT', str(60 * 60 * 24 * 30)))
+WIKIPEDIA_DESC_CACHE_TIMEOUT = int(getenv('WIKIPEDIA_DESC_CACHE_TIMEOUT', str(60 * 60 * 24 * 7)))
+WIKIPEDIA_SUMMARY_CACHE_TIMEOUT = int(getenv('WIKIPEDIA_SUMMARY_CACHE_TIMEOUT', str(60 * 60 * 24 * 7)))
+EXTERNAL_API_CACHE_TIMEOUT = int(getenv('EXTERNAL_API_CACHE_TIMEOUT', str(60 * 60 * 24)))
+
+FORCE_SOCIALACCOUNT_LOGIN = getenv('FORCE_SOCIALACCOUNT_LOGIN', 'false').lower() == 'true' # When true, only social login is allowed (no password login) and the login page will show only social providers or redirect directly to the first provider if only one is configured.
+
+# Minimum password length enforced by allauth when AUTH_PASSWORD_VALIDATORS is empty.
+ACCOUNT_PASSWORD_MIN_LENGTH = int(getenv('ACCOUNT_PASSWORD_MIN_LENGTH', '10'))
+
+# When enabled, Django's built-in password validators are applied (similarity, common
+# passwords, numeric-only, and minimum length via MinimumLengthValidator).
+AUTH_PASSWORD_VALIDATORS_ENABLED = getenv('AUTH_PASSWORD_VALIDATORS_ENABLED', 'false').lower() == 'true'
+
+if AUTH_PASSWORD_VALIDATORS_ENABLED:
+    AUTH_PASSWORD_VALIDATORS = [
+        {
+            'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+        },
+        {
+            'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+            'OPTIONS': {
+                'min_length': ACCOUNT_PASSWORD_MIN_LENGTH,
+            },
+        },
+        {
+            'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
+        },
+        {
+            'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+        },
+    ]
+else:
+    AUTH_PASSWORD_VALIDATORS = []
+
+if getenv('EMAIL_BACKEND', 'console') == 'console':
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+    EMAIL_HOST = getenv('EMAIL_HOST')
+    EMAIL_USE_TLS = getenv('EMAIL_USE_TLS', 'true').lower() == 'true'
+    EMAIL_PORT = getenv('EMAIL_PORT', 587)
+    EMAIL_USE_SSL = getenv('EMAIL_USE_SSL', 'false').lower() == 'true'
+    EMAIL_HOST_USER = getenv('EMAIL_HOST_USER')
+    EMAIL_HOST_PASSWORD = getenv('EMAIL_HOST_PASSWORD')
+    DEFAULT_FROM_EMAIL = getenv('DEFAULT_FROM_EMAIL')
+
+# EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+# EMAIL_HOST = 'smtp.resend.com'
+# EMAIL_USE_TLS = False
+# EMAIL_PORT = 2465
+# EMAIL_USE_SSL = True
+# EMAIL_HOST_USER = 'resend'
+# EMAIL_HOST_PASSWORD = ''
+# DEFAULT_FROM_EMAIL = 'mail@mail.user.com'
+
+# ---------------------------------------------------------------------------
+# Account Rate Limits
+# ---------------------------------------------------------------------------
+# Configure rate limits for allauth authentication actions to prevent abuse
+# Format: "action": "count/period/scope"
+# Examples: "5/m/user" = 5 per minute per user, "20/m/ip" = 20 per minute per IP
+ACCOUNT_RATE_LIMITS = {
+    "change_password": "5/m/user",           # 5 password changes per minute per user
+    "change_phone": "1/m/user",              # 1 phone change per minute per user
+    "manage_email": "10/m/user",             # 10 email management actions per minute per user
+    "reset_password": "20/m/ip,5/m/key",     # 20 per minute per IP, 5 per minute per email
+    "reauthenticate": "10/m/user",           # 10 reauthentication attempts per minute per user
+    "reset_password_from_key": "20/m/ip",    # 20 password resets per minute per IP
+    "signup": "20/m/ip",                     # 20 signups per minute per IP (prevents mass registration)
+    "login": "30/m/ip",                      # 30 login attempts per minute per IP
+    "login_failed": "10/m/ip,5/5m/key",      # 10 failed logins per minute per IP, 5 per 5 min per user
+    "confirm_email": "1/3m/key",             # 1 email confirmation per 3 minutes per email
+} if ENABLE_RATE_LIMITS else {}
+
+# ---------------------------------------------------------------------------
+# Django REST Framework
+# ---------------------------------------------------------------------------
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'users.authentication.APIKeyAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ),
+    'DEFAULT_SCHEMA_CLASS': 'rest_framework.schemas.openapi.AutoSchema',
+    # DRF 3.18 reports many=True validation errors as a dict keyed by index; keep the list format.
+    'LIST_SERIALIZER_ERRORS_AS_DICT': False,
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.UserRateThrottle',
+    ] if ENABLE_RATE_LIMITS else [],
+    'DEFAULT_THROTTLE_RATES': RATE_LIMIT_RATES if ENABLE_RATE_LIMITS else {
+        # Endurain auth throttle is always-on and needs its rate registered.
+        'endurain_auth': RATE_LIMIT_RATES['endurain_auth'],
+    },
+}
+
+if DEBUG:
+    REST_FRAMEWORK['DEFAULT_RENDERER_CLASSES'] = (
+        'rest_framework.renderers.JSONRenderer',
+        'rest_framework.renderers.BrowsableAPIRenderer',
+    )
+else:
+    REST_FRAMEWORK['DEFAULT_RENDERER_CLASSES'] = (
+        'rest_framework.renderers.JSONRenderer',
+    )
+
+
+# ---------------------------------------------------------------------------
+# CORS & CSRF
+# ---------------------------------------------------------------------------
+if _env_explicit('CSRF_TRUSTED_ORIGINS'):
+    _csrf_origins_raw = getenv('CSRF_TRUSTED_ORIGINS', 'http://localhost')
+elif SITE_URL:
+    _csrf_origins_raw = SITE_URL
+else:
+    _csrf_origins_raw = 'http://localhost'
+
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in _csrf_origins_raw.split(',') if origin.strip()]
+CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
+CORS_ALLOW_CREDENTIALS = True
+
+DEFAULT_AUTO_FIELD = 'django.db.models.AutoField'
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+        },
+        'file': {
+            'class': 'logging.FileHandler',
+            'filename': 'scheduler.log',
+        },
+    },
+    'root': {
+        'handlers': ['console', 'file'],
+        'level': 'INFO',
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console', 'file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Public URLs & Third-Party Integrations
+# ---------------------------------------------------------------------------
+PUBLIC_URL = getenv('PUBLIC_URL') or (SITE_URL if SITE_URL else 'http://localhost:8000')
+
+# Major release version of AdventureLog, not including the patch version date.
+ADVENTURELOG_RELEASE_VERSION = 'v0.13.1'
+
+# https://github.com/dr5hn/countries-states-cities-database/tags
+COUNTRY_REGION_JSON_VERSION = 'v3.2'
+
+# External service keys (do not hardcode secrets)
+GOOGLE_MAPS_API_KEY = getenv('GOOGLE_MAPS_API_KEY', '')
+STRAVA_CLIENT_ID = getenv('STRAVA_CLIENT_ID', '')
+STRAVA_CLIENT_SECRET = getenv('STRAVA_CLIENT_SECRET', '')
